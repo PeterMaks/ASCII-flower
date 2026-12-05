@@ -6,6 +6,7 @@ import {
   createPetalGeometry,
   sampleBloomState,
 } from './flower.js';
+import { buildFlower2 } from './flower2.js';
 
 // --- 1. Crisp monospace ASCII atlas (" .-=+xX80S#@") ---
 function createAsciiAtlasTexture() {
@@ -266,7 +267,7 @@ const asciiFrag = /* glsl */ `
     float blurLuma = dot(glowCol, vec3(0.299, 0.587, 0.114));
 
     // Sweet-spot ramp mapping: @/# on true bright crests/cyan highlights, 8/0/S/X on midtones, x/+/-/= in folds
-    float tone = clamp(pow(clamp(luma * 1.15, 0.0, 1.0), 0.84), 0.0, 0.999);
+    float tone = clamp(pow(max(clamp(luma * 1.15, 0.0, 1.0), 1e-4), 0.84), 0.0, 0.999);
     float glyphIndex = floor(tone * uGlyphCount);
 
     vec2 atlasUV = vec2((glyphIndex + cellUV.x) / uGlyphCount, cellUV.y);
@@ -303,10 +304,41 @@ controls.enableDamping = true;
 controls.dampingFactor = 0.05;
 controls.enablePan = false;
 controls.target.set(0, -0.22, 0);
+const yawParam = parseFloat(new URLSearchParams(window.location.search).get('yaw'));
+if (Number.isFinite(yawParam)) {
+  const offset = camera.position.clone().sub(controls.target);
+  offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), yawParam);
+  camera.position.copy(controls.target).add(offset);
+}
 controls.update();
 
 const flowerRoot = new THREE.Group();
 scene.add(flowerRoot);
+
+const coreWorld2 = new THREE.Vector3();
+const flower2 = buildFlower2(coreWorld2);
+scene.add(flower2.root);
+
+const urlParams = new URLSearchParams(window.location.search);
+let activeFlower = urlParams.get('flower') === '2' ? 2 : 1;
+const switchButtons = document.querySelectorAll('.switcher button[data-flower]');
+
+function setActiveFlower(num) {
+  activeFlower = num === 2 ? 2 : 1;
+  flowerRoot.visible = activeFlower === 1;
+  flower2.root.visible = activeFlower === 2;
+  switchButtons.forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.flower) === activeFlower);
+  });
+  const nextParams = new URLSearchParams(window.location.search);
+  nextParams.set('flower', String(activeFlower));
+  history.replaceState(null, '', `${window.location.pathname}?${nextParams.toString()}`);
+}
+
+switchButtons.forEach((btn) => {
+  btn.addEventListener('click', () => setActiveFlower(Number(btn.dataset.flower)));
+});
+setActiveFlower(activeFlower);
 
 const bloomHead = new THREE.Group();
 bloomHead.position.set(0, 0.50, 0.08);
@@ -510,34 +542,38 @@ window.addEventListener('resize', () => {
   rebuildTargets();
 });
 
-const fixedParam = new URLSearchParams(window.location.search).get('t');
+const fixedParam = urlParams.get('t');
 const fixedTime = fixedParam !== null ? parseFloat(fixedParam) : null;
 const clock = new THREE.Clock();
 
 function renderFrame(elapsed) {
-  const { bloom, sway, nod } = sampleBloomState(elapsed);
+  if (activeFlower === 1) {
+    const { bloom, sway, nod } = sampleBloomState(elapsed);
 
-  flowerRoot.rotation.z = sway - 0.04;
-  flowerRoot.rotation.y = sway * 1.4;
-  bloomHead.rotation.x = 0.68 + nod + bloom * 0.16;
-  flowerRoot.scale.setScalar(0.82 + bloom * 0.24);
-  flowerRoot.position.y = -0.18 - bloom * 0.15;
+    flowerRoot.rotation.z = sway - 0.04;
+    flowerRoot.rotation.y = sway * 1.4;
+    bloomHead.rotation.x = 0.68 + nod + bloom * 0.16;
+    flowerRoot.scale.setScalar(0.82 + bloom * 0.24);
+    flowerRoot.position.y = -0.18 - bloom * 0.15;
 
-  for (const p of petalEntries) {
-    const breath = Math.sin(elapsed * 0.9 + p.phase) * 0.015;
-    p.mesh.rotation.x = THREE.MathUtils.lerp(p.tiltClosed, p.tiltOpen, bloom) + breath;
-  }
+    for (const p of petalEntries) {
+      const breath = Math.sin(elapsed * 0.9 + p.phase) * 0.015;
+      p.mesh.rotation.x = THREE.MathUtils.lerp(p.tiltClosed, p.tiltOpen, bloom) + breath;
+    }
 
-  leafEntries[0].mesh.rotation.z = leafEntries[0].baseRotZ - bloom * 0.07;
-  leafEntries[1].mesh.rotation.z = leafEntries[1].baseRotZ + bloom * 0.05;
-  leafEntries[2].mesh.rotation.z = leafEntries[2].baseRotZ + bloom * 0.08;
+    leafEntries[0].mesh.rotation.z = leafEntries[0].baseRotZ - bloom * 0.07;
+    leafEntries[1].mesh.rotation.z = leafEntries[1].baseRotZ + bloom * 0.05;
+    leafEntries[2].mesh.rotation.z = leafEntries[2].baseRotZ + bloom * 0.08;
 
-  flowerRoot.updateMatrixWorld(true);
-  coreMesh.getWorldPosition(coreWorld);
+    flowerRoot.updateMatrixWorld(true);
+    coreMesh.getWorldPosition(coreWorld);
 
-  for (const m of allMaterials) {
-    m.uniforms.uTime.value = elapsed;
-    m.uniforms.uCoreWorld.value.copy(coreWorld);
+    for (const m of allMaterials) {
+      m.uniforms.uTime.value = elapsed;
+      m.uniforms.uCoreWorld.value.copy(coreWorld);
+    }
+  } else {
+    flower2.update(elapsed);
   }
 
   controls.update();
